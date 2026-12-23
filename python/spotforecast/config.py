@@ -58,7 +58,7 @@ class Settings:
     cache_dir: Path = field(default_factory=lambda: Path(os.environ.get("SPOT_CACHE", ".spotcache")))
     fingrid_api_key: str | None = field(default_factory=lambda: os.environ.get("FINGRID_API_KEY"))
     entsoe_token: str | None = field(default_factory=lambda: os.environ.get("ENTSOE_TOKEN"))
-    http_timeout_s: float = 30.0
+    http_timeout_s: float = 90.0
     http_retries: int = 4
     issue_hour_local: int = 11      # daily issue time used in backtests (before the 12:00 CET auction)
     max_lead_days: int = 3          # D+1..D+3 are forecast; D+4..D+7 only with explicit warning

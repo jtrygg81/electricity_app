@@ -60,8 +60,8 @@ class FeaturePrep:
         tr = X
         # wind power curve
         self.wind_curve = None
-        if self.has["wind"] and tr["aux_wind_cf"].notna().sum() > 500:
-            m = tr[["wind100_w", "aux_wind_cf"]].dropna()
+        m = tr[["wind100_w", "aux_wind_cf"]].dropna() if self.has["wind"] else tr.iloc[:0]
+        if len(m) > 500:
             self.wind_curve = IsotonicRegression(out_of_bounds="clip").fit(m["wind100_w"], m["aux_wind_cf"])
         # demand model
         self.dem_cols = [c for c in ["hdd", "temp_w"] if self.has["temperature"] and c in X] + \
@@ -69,14 +69,14 @@ class FeaturePrep:
             [c for c in ["hol_any", "bridge_day", "xmas_period"] if self.has["holidays"]] + \
             [c for c in ["summer_shutdown"] if self.has["special_periods"]]
         self.dem_model = None
-        if self.dem_cols and tr["aux_cons"].notna().sum() > 500:
-            m = tr[self.dem_cols + ["aux_cons"]].dropna()
+        m = tr[self.dem_cols + ["aux_cons"]].dropna() if self.dem_cols else tr.iloc[:0]
+        if len(m) > 500:
             Z = self._dem_design(m)
             self.dem_model = Ridge(alpha=1.0).fit(Z, m["aux_cons"])
         # solar
         self.solar_k = None
-        if self.has["solar"] and tr["aux_solar_mw"].notna().sum() > 500:
-            m = tr[["rad_w", "solar_cap", "aux_solar_mw"]].dropna()
+        m = tr[["rad_w", "solar_cap", "aux_solar_mw"]].dropna() if self.has["solar"] else tr.iloc[:0]
+        if len(m) > 500:
             xx = (m["rad_w"] * m["solar_cap"]).to_numpy()
             self.solar_k = float((xx * m["aux_solar_mw"]).sum() / max((xx ** 2).sum(), 1e-9))
         out = self.transform(X)

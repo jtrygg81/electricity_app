@@ -90,14 +90,26 @@ def assemble(start: pd.Timestamp, now: pd.Timestamp, settings: Settings | None =
     wx_fc = {}
     try:
         hist = {}
-        cur = max(idx[0], pd.Timestamp("2024-01-01", tz="UTC"))
-        while cur < now:
-            nxt = min(cur + pd.Timedelta(days=180), now.floor("D"))
-            part = openmeteo.previous_runs(http, cur, nxt, leads=tuple(range(1, MAX_VINTAGE + 1)))
-            for k, v in part.items():
-                hist.setdefault(k, []).append(v)
+        # Calendar-month chunks: small enough not to time out, and stable boundaries so that
+        # completed months are served from the cache on later runs.  A failed month is skipped
+        # (its hours stay missing, never filled in) and reported in the source status.
+        first = max(idx[0], pd.Timestamp("2024-01-01", tz="UTC")).floor("D")
+        cur, failed_months = first.replace(day=1), []
+        last_day = now.floor("D")
+        while cur <= last_day:
+            nxt = min(cur + pd.offsets.MonthBegin(1) - pd.Timedelta(days=1), last_day)
+            try:
+                part = openmeteo.previous_runs(http, max(cur, first), nxt, leads=tuple(range(1, MAX_VINTAGE + 1)))
+                for k, v in part.items():
+                    hist.setdefault(k, []).append(v)
+            except Exception as e:  # noqa: BLE001
+                failed_months.append(cur.strftime("%Y-%m"))
+                log.warning("open_meteo history %s unavailable: %s", cur.strftime("%Y-%m"), str(e)[:200])
             cur = nxt + pd.Timedelta(days=1)
-        hist = {k: pd.concat(v).sort_index() for k, v in hist.items()}
+        if failed_months:
+            status.append({"source": "open_meteo_history", "ok": False, "critical": False,
+                           "error": "missing months: " + ", ".join(failed_months)})
+        hist = {k: (lambda d: d[~d.index.duplicated(keep="last")])(pd.concat(v).sort_index()) for k, v in hist.items()}
         live = openmeteo.live_forecast(http, days=8)
         mapping = {"temp_w": ("temperature_2m", "temp"), "wind100_w": ("wind_speed_100m", "wind"),
                    "rad_w": ("shortwave_radiation", "temp")}
