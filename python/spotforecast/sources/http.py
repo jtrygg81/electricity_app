@@ -76,6 +76,9 @@ class HttpClient:
             raise SourceError(f"Network error for {redact(key)}: {type(e).__name__}") from None
         if r.status_code != 200:
             snippet = r.text[:200].replace("\n", " ")
+            m = re.search(r"<text>(.*?)</text>", r.text, re.S)   # ENTSO-E acknowledgement reason
+            if m:
+                snippet = m.group(1).strip()[:300]
             raise SourceError(f"HTTP {r.status_code} for {redact(key)}: {redact(snippet)}")
         raw = r.content
         cp.parent.mkdir(parents=True, exist_ok=True)

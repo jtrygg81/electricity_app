@@ -147,6 +147,35 @@ class TestEntsoe(unittest.TestCase):
         self.assertEqual(after.iloc[0], 1600)
 
 
+class TestEntsoeOutageQuery(unittest.TestCase):
+    def test_queries_split_to_max_one_year_and_deduplicated(self):
+        from spotforecast.config import Settings
+        from spotforecast.sources.entsoe import EntsoeClient
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("a.xml", UNAV)
+        blob = buf.getvalue()
+        calls = []
+
+        class Rec(HttpClient):
+            def get(self, url, params=None, headers=None, ttl_s=3600, expect="json"):
+                calls.append(dict(params))
+                if params["documentType"] == "A77":
+                    raise SourceError("HTTP 400 for x: No matching data found for Data item ...")
+                return blob
+
+        c = EntsoeClient(Rec(), Settings(entsoe_token="t"))
+        ev = c.generation_unavailability("FI", pd.Timestamp("2025-11-18 15:35", tz="UTC"),
+                                         pd.Timestamp("2026-12-31", tz="UTC"))
+        a80 = [p for p in calls if p["documentType"] == "A80"]
+        self.assertEqual(len(a80), 2)                                # 408 days -> two windows
+        for p in a80:
+            d = pd.Timestamp(p["periodEnd"]) - pd.Timestamp(p["periodStart"])
+            self.assertLessEqual(d, pd.Timedelta(days=365))
+        self.assertEqual(a80[0]["periodStart"], "202511180000")      # day-aligned (cacheable)
+        self.assertEqual(len(ev), 1)                                 # same event in both windows -> once
+
+
 class TestHttp(unittest.TestCase):
     def test_https_only_and_redaction(self):
         with self.assertRaises(SourceError):

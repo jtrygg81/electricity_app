@@ -197,24 +197,33 @@ class EntsoeClient:
         return df.drop_duplicates("ts", keep="last").set_index("ts")["value"]
 
     def generation_unavailability(self, zone: str, start, end) -> pd.DataFrame:
+        """A80 (generation units) and A77 (production units).  The API accepts at most one year per
+        query and at most 200 documents per response (paged with offset)."""
+        start = pd.Timestamp(start).floor("D")     # stable boundaries -> cacheable requests
         frames = []
         for doc in ("A80", "A77"):
-            offset = 0
-            while True:
-                try:
-                    blob = self._get({"documentType": doc, "biddingZone_Domain": ENTSOE_AREAS[zone],
-                                      "periodStart": _fmt(start), "periodEnd": _fmt(end),
-                                      "offset": offset})
-                except SourceError as e:
-                    if "No matching data" in str(e):
+            for a, b in self._chunks(start, pd.Timestamp(end), days=360):
+                offset = 0
+                while offset <= 4800:
+                    try:
+                        blob = self._get({"documentType": doc, "biddingZone_Domain": ENTSOE_AREAS[zone],
+                                          "periodStart": _fmt(a), "periodEnd": _fmt(b),
+                                          "offset": offset})
+                    except SourceError as e:
+                        if "No matching data" in str(e):
+                            break
+                        raise
+                    if not blob[:2] == b"PK":
+                        parse_timeseries_xml(blob)  # raises with the acknowledgement reason
                         break
-                    raise
-                if not blob[:2] == b"PK":
-                    parse_timeseries_xml(blob)  # raises with the acknowledgement reason
-                    break
-                df = parse_unavailability_zip(blob)
-                frames.append(df)
-                if len(df) < 200:
-                    break
-                offset += 200
-        return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+                    df = parse_unavailability_zip(blob)
+                    frames.append(df)
+                    if len(df) < 200:
+                        break
+                    offset += 200
+        frames = [f for f in frames if len(f)]
+        if not frames:
+            return pd.DataFrame()
+        df = pd.concat(frames, ignore_index=True)
+        # an event spanning two query windows appears twice: keep its latest revision once
+        return df.sort_values("revision").drop_duplicates("mrid", keep="last").reset_index(drop=True)
