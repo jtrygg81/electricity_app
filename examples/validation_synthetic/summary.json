@@ -1,0 +1,77 @@
+{
+  "issue_config": "post_publication: issued 15:00 Helsinki, prices known through D+1, forecasts D+2\u2026D+4",
+  "periods": {
+    "sel_start": "2024-01-01",
+    "sel_end": "2025-01-01",
+    "warm_start": "2024-07-01",
+    "test_start": "2025-01-01",
+    "test_end": "2026-12-17"
+  },
+  "synthetic": true,
+  "alpha": 0.1,
+  "best_hp": {
+    "hgb": {},
+    "ridge": {
+      "alpha": 10.0
+    },
+    "rf": {}
+  },
+  "ensemble_members": [
+    "hgb",
+    "ridge",
+    "rf"
+  ],
+  "selected_model": "ens:hgb+ridge+rf",
+  "selection_mae": {
+    "hgb": 14.5914555958905,
+    "ridge": 15.761698064555482,
+    "rf": 14.994629340485808,
+    "ens:hgb+ridge+rf": 14.120405453239124
+  },
+  "final_model": "ensemble",
+  "interval_method": "global_normalised",
+  "confidence_thresholds": {
+    "1": [
+      61.62933603510017,
+      72.14736067956676
+    ],
+    "2": [
+      61.645489400024694,
+      71.88190733003036
+    ],
+    "3": [
+      61.54465816610974,
+      71.88190733003034
+    ]
+  },
+  "runtime_s": 3573,
+  "performance": [
+    {
+      "lead_day": 1,
+      "mae": 20.655827843408915,
+      "rmse": 65.16403846283022,
+      "bias": -4.4864765359397945,
+      "r2": 0.6179608630175066,
+      "coverage": 0.9246861924686193,
+      "n": 17208
+    },
+    {
+      "lead_day": 2,
+      "mae": 22.133979666396666,
+      "rmse": 69.28320334155394,
+      "bias": -5.298917412893432,
+      "r2": 0.5675615369513289,
+      "coverage": 0.9099930362116991,
+      "n": 17232
+    },
+    {
+      "lead_day": 3,
+      "mae": 23.021135022688274,
+      "rmse": 70.7361181579698,
+      "bias": -5.525907388818896,
+      "r2": 0.5487777133695441,
+      "coverage": 0.8969054242002782,
+      "n": 17256
+    }
+  ]
+}

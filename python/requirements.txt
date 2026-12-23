@@ -1,0 +1,10 @@
+# Runtime (tested in the build environment with these versions)
+numpy>=2.0          # tested 2.5.4
+pandas>=2.2         # tested 3.1.0
+scikit-learn>=1.5   # tested 1.9.1
+scipy>=1.13         # tested 1.18.1
+requests>=2.31
+matplotlib>=3.8     # reports / desktop viewer
+# Optional
+# statsmodels>=0.14  # SARIMAX benchmark (not executed in the build environment)
+# lightgbm>=4.3      # not required: scikit-learn HistGradientBoosting is the LightGBM-style learner used
