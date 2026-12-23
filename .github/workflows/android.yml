@@ -1,6 +1,7 @@
-# Builds the Android APK (debug + release signed with the debug key) and runs unit tests.
+# Builds the Android APK, runs unit tests and publishes the APK as a GitHub release "apk-latest".
 name: android
 on: { push: { paths: ["android/**"] }, workflow_dispatch: {} }
+permissions: { contents: write }
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -13,7 +14,12 @@ jobs:
       - name: Unit tests and APK
         working-directory: android
         run: gradle --no-daemon testDebugUnitTest assembleDebug assembleRelease
-      - uses: actions/upload-artifact@v4
-        with:
-          name: apk
-          path: android/app/build/outputs/apk/**/*.apk
+      - name: Publish APK as a GitHub release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk porssisahkoennuste.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk porssisahkoennuste-debug.apk
+          gh release delete apk-latest --yes --cleanup-tag || true
+          gh release create apk-latest porssisahkoennuste.apk porssisahkoennuste-debug.apk \
+            --title "Pörssisähköennuste (käännös ${{ github.run_number }})" \
+            --notes "Automaattinen käännös commitista ${{ github.sha }}" --prerelease
