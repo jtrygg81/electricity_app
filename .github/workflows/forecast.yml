@@ -1,4 +1,5 @@
-# Runs the forecasting engine on a schedule and publishes forecast.json to GitHub Pages.
+# Runs the forecasting engine on a schedule and publishes forecast.json on the gh-pages branch
+# (served by GitHub Pages "Deploy from a branch"; uses no artifact storage).
 # Secrets (Settings → Secrets → Actions): FINGRID_API_KEY, ENTSOE_TOKEN (both optional but recommended).
 name: forecast
 on:
@@ -7,10 +8,7 @@ on:
     - cron: "15 13 * * *"    # ≈15:15/16:15 Helsinki – after publication, D+2…D+4
     - cron: "0 */6 * * *"    # extra refreshes (weather updates)
   workflow_dispatch:
-permissions:
-  contents: write
-  pages: write
-  id-token: write
+permissions: { contents: write }
 concurrency: { group: forecast, cancel-in-progress: false }
 jobs:
   forecast:
@@ -41,16 +39,9 @@ jobs:
         run: >
           python -m spotforecast forecast --out ../site/forecast.json --archive ../site/archive
           --results ../site/validation --csv ../site/ennusteet.csv
-      - uses: actions/upload-pages-artifact@v3
-        with: { path: site }
-      - name: Persist archive on gh-pages
+      - name: Publish on gh-pages branch
         run: |
+          touch site/.nojekyll
           cd site && git init -q && git checkout -q -b gh-pages && git add -A
           git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm "forecast $(date -u +%FT%TZ)"
           git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" gh-pages
-  deploy:
-    needs: forecast
-    runs-on: ubuntu-latest
-    environment: { name: github-pages }
-    steps:
-      - uses: actions/deploy-pages@v4
