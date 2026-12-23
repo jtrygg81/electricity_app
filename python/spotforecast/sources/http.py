@@ -33,8 +33,8 @@ class HttpClient:
     def __init__(self, settings: Settings | None = None, min_interval_s: dict[str, float] | None = None):
         self.s = settings or Settings()
         self.session = requests.Session()
-        retry = Retry(total=self.s.http_retries, backoff_factor=1.5,
-                      status_forcelist=(429, 500, 502, 503, 504), allowed_methods=("GET",),
+        retry = Retry(total=self.s.http_retries, backoff_factor=2.0,
+                      status_forcelist=(408, 429, 500, 502, 503, 504, 599), allowed_methods=("GET",),
                       respect_retry_after_header=True, raise_on_status=False)
         self.session.mount("https://", HTTPAdapter(max_retries=retry))
         # Plain http is deliberately NOT mounted with retries; all sources use https.

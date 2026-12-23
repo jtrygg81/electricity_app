@@ -168,12 +168,13 @@ class TestEntsoeOutageQuery(unittest.TestCase):
         ev = c.generation_unavailability("FI", pd.Timestamp("2025-11-18 15:35", tz="UTC"),
                                          pd.Timestamp("2026-12-31", tz="UTC"))
         a80 = [p for p in calls if p["documentType"] == "A80"]
-        self.assertEqual(len(a80), 2)                                # 408 days -> two windows
+        self.assertEqual(len(a80), 14)                               # Nov 2025 ... Dec 2026, monthly
         for p in a80:
             d = pd.Timestamp(p["periodEnd"]) - pd.Timestamp(p["periodStart"])
-            self.assertLessEqual(d, pd.Timedelta(days=365))
-        self.assertEqual(a80[0]["periodStart"], "202511180000")      # day-aligned (cacheable)
-        self.assertEqual(len(ev), 1)                                 # same event in both windows -> once
+            self.assertLessEqual(d, pd.Timedelta(days=31))
+        self.assertEqual(a80[0]["periodStart"], "202511180000")      # day-aligned
+        self.assertEqual(a80[1]["periodStart"], "202512010000")      # month-aligned (cacheable)
+        self.assertEqual(len(ev), 1)                                 # same event in every window -> once
 
 
 class TestHttp(unittest.TestCase):

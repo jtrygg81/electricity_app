@@ -160,13 +160,30 @@ class EntsoeClient:
             yield cur, nxt
             cur = nxt
 
+    @staticmethod
+    def _months(start, end):
+        """Calendar-month windows (UTC).  Small requests avoid ENTSO-E gateway time-outs and the
+        fixed boundaries make completed months cacheable across runs."""
+        cur = pd.Timestamp(start).floor("D")
+        end = pd.Timestamp(end)
+        while cur < end:
+            nxt = min((cur.replace(day=1) + pd.offsets.MonthBegin(1)).floor("D"), end)
+            yield cur, nxt
+            cur = nxt
+
+    @staticmethod
+    def _ttl(window_end, final_s=None, recent_s=3600):
+        """Months that ended over 3 days ago are final (prices) or rarely revised (outages)."""
+        old = window_end < pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=3)
+        return final_s if old else recent_s
+
     def day_ahead_prices(self, zone: str, start, end) -> pd.Series:
         eic = ENTSOE_AREAS[zone]
         parts = []
-        for a, b in self._chunks(start, end):
+        for a, b in self._months(start, end):
             xml = self._get({"documentType": "A44", "in_Domain": eic, "out_Domain": eic,
                              "periodStart": _fmt(a), "periodEnd": _fmt(b),
-                             "contract_MarketAgreement.type": "A01"})
+                             "contract_MarketAgreement.type": "A01"}, ttl=self._ttl(b, None))
             df = parse_timeseries_xml(xml)
             if not df.empty:
                 # Some zones send duplicate series; keep first series per timestamp.
@@ -198,17 +215,17 @@ class EntsoeClient:
 
     def generation_unavailability(self, zone: str, start, end) -> pd.DataFrame:
         """A80 (generation units) and A77 (production units).  The API accepts at most one year per
-        query and at most 200 documents per response (paged with offset)."""
+        query and at most 200 documents per response (paged with offset); monthly windows are used."""
         start = pd.Timestamp(start).floor("D")     # stable boundaries -> cacheable requests
         frames = []
         for doc in ("A80", "A77"):
-            for a, b in self._chunks(start, pd.Timestamp(end), days=360):
+            for a, b in self._months(start, end):
                 offset = 0
                 while offset <= 4800:
                     try:
                         blob = self._get({"documentType": doc, "biddingZone_Domain": ENTSOE_AREAS[zone],
                                           "periodStart": _fmt(a), "periodEnd": _fmt(b),
-                                          "offset": offset})
+                                          "offset": offset}, ttl=self._ttl(b, 86400))
                     except SourceError as e:
                         if "No matching data" in str(e):
                             break
