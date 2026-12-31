@@ -80,9 +80,7 @@ def cmd_validate(args):
         (out).mkdir(parents=True, exist_ok=True)
         (out / "data_status.json").write_text(json.dumps(status, indent=1, default=str))
         today = now.tz_convert("Europe/Helsinki").date()
-        # Vintage weather exists from 2024-01: 6 months warm-up, ~9 months selection, rest = final test
-        periods = V.Periods(dt.date(2024, 7, 1), dt.date(2025, 4, 1), dt.date(2025, 1, 1), dt.date(2025, 4, 1),
-                            today - dt.timedelta(days=2))
+        periods = V.live_periods(world, today)
     s = V.run(world, out, periods)
     V.official_forecast_value(world, out, periods, hp=s["best_hp"]["hgb"])
     V.extended_horizon(world, out, periods, hp=s["best_hp"]["hgb"])
@@ -91,11 +89,14 @@ def cmd_validate(args):
 
 
 def cmd_forecast(args):
-    from .publish import make_forecast, recent_performance, to_csv, write_json
+    from .publish import (load_validation_results, make_forecast, recent_performance,
+                          reliability_status, to_csv, write_json)
     results = Path(args.results) if args.results else None
+    sm = load_validation_results(results)
+    if sm is None:
+        results = None
     hp, model = {}, "hgb"
-    if results and (results / "summary.json").exists():
-        sm = json.loads((results / "summary.json").read_text())
+    if sm is not None:
         model = sm.get("final_model") or "hgb"
         if model == "ensemble":
             hp = {"members": sm["ensemble_members"], "hps": sm.get("best_hp", {})}
@@ -106,6 +107,23 @@ def cmd_forecast(args):
     if args.archive:
         arch = Path(args.archive)
         fc["performance_recent"] = recent_performance(arch, world.price15)
+        from .calendar_fi import finnish_holidays
+        recent_by_lead = {p["lead_day"]: p for p in fc["performance_recent"]["by_lead"]}
+        fc["reliability_by_horizon"] = []
+        for lead in range(1, args.max_lead + 1):
+            perf = recent_by_lead.get(lead, {})
+            coverage = perf.get("coverage")
+            full_days = perf.get("full_days", 0)
+            target = dt.date.fromisoformat(fc["last_published_day"]) + dt.timedelta(days=lead)
+            holiday = target in finnish_holidays(target.year)
+            fc["reliability_by_horizon"].append({
+                "lead_day": lead,
+                "coverage": coverage,
+                "full_days": full_days,
+                "holiday": holiday,
+                "status": reliability_status(
+                    coverage, fc["interval_level"], full_days, holiday),
+            })
         write_json(fc, arch / f"forecast_{now.strftime('%Y%m%dT%H%M')}.json")
     write_json(fc, Path(args.out))
     if args.csv:

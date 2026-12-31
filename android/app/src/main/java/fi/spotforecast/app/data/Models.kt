@@ -26,6 +26,7 @@ data class ForecastDoc(
     @SerialName("model_version") val modelVersion: String,
     @SerialName("issued_at_utc") val issuedAtUtc: String,
     @SerialName("last_published_day") val lastPublishedDay: String,
+    val model: String? = null,
     @SerialName("interval_level") val intervalLevel: Double = 0.9,
     val synthetic: Boolean = false,
     val reliability: String = "normal",
@@ -35,6 +36,16 @@ data class ForecastDoc(
     val explanations: List<ExplanationDto> = emptyList(),
     val validation: ValidationDto? = null,
     @SerialName("performance_recent") val performanceRecent: RecentPerfDto? = null,
+    @SerialName("reliability_by_horizon") val reliabilityByHorizon: List<HorizonReliabilityDto> = emptyList(),
+)
+
+@Serializable
+data class HorizonReliabilityDto(
+    @SerialName("lead_day") val leadDay: Int,
+    val coverage: Double? = null,
+    @SerialName("full_days") val fullDays: Int = 0,
+    val holiday: Boolean = false,
+    val status: String,
 )
 
 @Serializable
@@ -64,6 +75,23 @@ data class ValidationDto(
     @SerialName("interval_method") val intervalMethod: String? = null,
     @SerialName("final_model") val finalModel: String? = null,
     val synthetic: Boolean? = null,
+    @SerialName("interval_calibration") val intervalCalibration: IntervalCalibrationDto? = null,
+)
+
+@Serializable
+data class IntervalCalibrationDto(
+    val level: Double,
+    @SerialName("holdout_start") val holdoutStart: String,
+    val holdout: List<CalibrationLeadDto> = emptyList(),
+)
+
+@Serializable
+data class CalibrationLeadDto(
+    @SerialName("lead_day") val leadDay: Int,
+    val correction: Double,
+    val n: Int,
+    @SerialName("full_days") val fullDays: Int,
+    val coverage: Double,
 )
 
 @Serializable

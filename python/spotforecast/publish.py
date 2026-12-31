@@ -91,8 +91,9 @@ def make_forecast(world, now: pd.Timestamp, status: list[dict], model_name: str 
             by_regime = summary.get("interval_method", "global_normalised") == "regime_normalised"
             rr = r[cal_reg == rg] if (by_regime and (cal_reg == rg).sum() >= 100) else r
             ql, qh = np.quantile(rr, [alpha / 2, 1 - alpha / 2])
-            lo[m] = pred[m] + ql * scale[m]
-            hi[m] = pred[m] + qh * scale[m]
+            correction = float(summary.get("interval_corrections", {}).get(str(L), 0.0))
+            lo[m] = np.minimum(pred[m] + ql * scale[m] - correction, pred[m])
+            hi[m] = np.maximum(pred[m] + qh * scale[m] + correction, pred[m])
         width = hi - lo
         thr = summary.get("confidence_thresholds", {}).get(str(L))
         if thr is None:
@@ -123,6 +124,14 @@ def make_forecast(world, now: pd.Timestamp, status: list[dict], model_name: str 
     a = a[a.index >= (now - pd.Timedelta(days=7)).floor("D")]
     actuals = [{"start": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "end": (t + pd.Timedelta(minutes=15)).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "price": round(float(v), 2)} for t, v in a.items()]
+    validation = {
+        "performance": summary.get("performance"),
+        "interval_method": summary.get("interval_method", "global_normalised"),
+        "final_model": summary.get("final_model", model_name),
+        "synthetic": summary.get("synthetic", bool(world.meta.get("synthetic", False))),
+    }
+    if "interval_calibration" in summary:
+        validation["interval_calibration"] = summary["interval_calibration"]
     return {
         "schema_version": SCHEMA_VERSION,
         "model_version": MODEL_VERSION,
@@ -139,7 +148,7 @@ def make_forecast(world, now: pd.Timestamp, status: list[dict], model_name: str 
         "actuals": actuals,
         "points": points,
         "explanations": expl,
-        "validation": {k: summary.get(k) for k in ("performance", "interval_method", "final_model", "periods", "synthetic")} if summary else None,
+        "validation": validation,
     }
 
 
@@ -156,14 +165,51 @@ def recent_performance(archive_dir: Path, price15: pd.Series, days: int = 30) ->
     if not rows:
         return {"n": 0, "by_lead": [], "history": []}
     df = pd.DataFrame(rows).sort_values("issued").drop_duplicates(["lead", "t"], keep="last")
-    by = []
+    df["date"] = [t.tz_convert(HEL).date() for t in df.t]
+    df = df[df.groupby(["lead", "date"])["y"].transform("count") >= 92]
+    by, recent = [], []
     for L, g in df.groupby("lead"):
+        recent_dates = sorted(g["date"].unique())[-days:]
+        g = g[g["date"].isin(recent_dates)]
+        recent.append(g)
         e = g.p50 - g.y
         by.append({"lead_day": int(L), "n": int(len(g)), "mae": float(e.abs().mean()), "rmse": float(np.sqrt((e ** 2).mean())),
-                   "bias": float(e.mean()), "coverage": float(((g.y >= g.lo) & (g.y <= g.hi)).mean())})
-    df["date"] = [str(t.tz_convert(HEL).date()) for t in df.t]
+                   "bias": float(e.mean()), "coverage": float(((g.y >= g.lo) & (g.y <= g.hi)).mean()),
+                   "full_days": int(g["date"].nunique())})
+    df = pd.concat(recent, ignore_index=False) if recent else df.iloc[:0]
+    df["date"] = df["date"].astype(str)
     hist = df[df.lead == df.lead.min()].groupby("date").agg(forecast_mean=("p50", "mean"), actual_mean=("y", "mean")).reset_index()
     return {"n": int(len(df)), "by_lead": by, "history": hist.round(2).to_dict("records")}
+
+
+def reliability_status(coverage: float | None, level: float, full_days: int, holiday: bool) -> str:
+    if coverage is None or full_days < 14:
+        return "ei vielä arvioitavissa"
+    if coverage < level - 0.15:
+        return "heikko"
+    if holiday or coverage < level - 0.05:
+        return "alentunut"
+    return "normaali"
+
+
+def load_validation_results(results_dir: Path | None) -> dict | None:
+    if results_dir is None:
+        return None
+    validation_path = results_dir / "validation.json"
+    if not validation_path.is_file() or validation_path.stat().st_size == 0:
+        log.warning("Validation results missing at %s; forecasting without validation or interval corrections",
+                    validation_path)
+        return None
+
+    validation = json.loads(validation_path.read_text())
+    if (not isinstance(validation, dict) or not isinstance(validation.get("forecasts"), list)
+            or not validation["forecasts"] or not isinstance(validation.get("interval_corrections"), dict)):
+        raise ValueError(f"Invalid validation results structure in {validation_path}")
+    summary_path = results_dir / "summary.json"
+    summary = json.loads(summary_path.read_text())
+    if not isinstance(summary, dict) or summary.get("interval_corrections") != validation["interval_corrections"]:
+        raise ValueError(f"Validation summary does not match {validation_path}")
+    return summary
 
 
 def write_json(obj: dict, path: Path):
