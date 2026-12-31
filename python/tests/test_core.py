@@ -217,9 +217,19 @@ class TestMetricsIntervals(unittest.TestCase):
         world = SimpleNamespace(hourly=pd.DataFrame({"price": 1.0}, index=idx))
         periods = live_periods(world, dt.date(2027, 1, 1))
         self.assertEqual(periods.sel_start, dt.date(2025, 7, 1))
+        self.assertEqual(periods.sel_end - periods.sel_start, dt.timedelta(days=90))
         self.assertGreaterEqual((periods.test_end - periods.test_start).days, 60)
         with self.assertRaisesRegex(RuntimeError, "at least 60"):
-            live_periods(world, dt.date(2026, 1, 1))
+            live_periods(world, dt.date(2025, 11, 1))
+
+    def test_live_periods_preserve_a_sixty_day_test_for_limited_history(self):
+        from types import SimpleNamespace
+
+        idx = pd.date_range("2025-01-01", periods=24 * 455, freq="h", tz="UTC")
+        world = SimpleNamespace(hourly=pd.DataFrame({"price": 1.0}, index=idx))
+        today = dt.date(2025, 1, 1) + dt.timedelta(days=455)
+        periods = live_periods(world, today)
+        self.assertGreaterEqual((periods.test_end - periods.test_start).days, 60)
 
 
 class TestEV(unittest.TestCase):

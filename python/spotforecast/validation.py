@@ -64,7 +64,7 @@ def _scale(X):
 
 
 def live_periods(world, today: D) -> Periods:
-    """Choose a vintage-valid test window based on the first complete price day available."""
+    """Reserve warm-up and selection windows, then keep at least 60 live test days."""
     prices = world.hourly["price"].dropna()
     if prices.empty:
         raise RuntimeError("Live validation needs historical price data; none is available.")
@@ -74,7 +74,7 @@ def live_periods(world, today: D) -> Periods:
     if len(complete_dates) == 0:
         raise RuntimeError("Live validation needs at least one complete historical price day.")
     selection_start = min(complete_dates) + dt.timedelta(days=180)
-    selection_end = selection_start + dt.timedelta(days=270)
+    selection_end = selection_start + dt.timedelta(days=90)
     test_end = today - dt.timedelta(days=2)
     if (test_end - selection_end).days < 60:
         raise RuntimeError(
