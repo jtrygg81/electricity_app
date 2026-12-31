@@ -22,9 +22,13 @@ fun PerformanceScreen(d: UiData) {
         if (fc == null) { WarningCard("Ennustetta ei ole ladattu."); return@Column }
         SectionCard("Malli") {
             Text("Versio: ${fc.modelVersion}")
-            Text("Menetelmä: ${fc.validation?.finalModel ?: "–"}, ennustevälit: ${fc.validation?.intervalMethod ?: "–"}")
+            Text("Menetelmä: ${fc.validation?.finalModel ?: fc.model ?: "–"}, ennustevälit: ${fc.validation?.intervalMethod ?: "–"}")
             Text("Ennuste annettu: ${Fmt.dayTime(java.time.Instant.parse(fc.issuedAtUtc))}")
-            Text("Luotettavuus: ${if (fc.reliability == "normal") "normaali" else "heikentynyt"}")
+            Text("Lähdedatan tila: ${if (fc.reliability == "normal") "normaali" else "heikentynyt"}")
+            fc.reliabilityByHorizon.forEach {
+                val coverage = it.coverage?.let { value -> ", kattavuus ${Fmt.num(value * 100, 0)} %" } ?: ""
+                Text("D+${it.leadDay} ennusteen luotettavuus: ${it.status}$coverage (täysiä päiviä ${it.fullDays})")
+            }
             if (fc.validation?.synthetic == true) Text("HUOM: validointitulokset on laskettu synteettisellä testidatalla, " +
                 "eivät kuvaa todellista tarkkuutta.", color = MaterialTheme.colorScheme.error)
         }
@@ -36,6 +40,12 @@ fun PerformanceScreen(d: UiData) {
         SectionCard("Historiallinen validointi (walk-forward)") {
             val p = fc.validation?.performance
             if (p.isNullOrEmpty()) Text("Validointituloksia ei ole saatavilla.") else PerfTable(p)
+            fc.validation?.intervalCalibration?.let { calibration ->
+                Text("Kalibroidun ennustevälin testijakso (tavoite ${Fmt.num(calibration.level * 100, 0)} %, alkaen ${calibration.holdoutStart}):")
+                calibration.holdout.forEach {
+                    Text("D+${it.leadDay}: kattavuus ${Fmt.num(it.coverage * 100, 0)} %, korjaus ${Fmt.num(it.correction)} EUR/MWh (n=${it.n}, päiviä ${it.fullDays})")
+                }
+            }
         }
         SectionCard("Ennuste vs. toteutunut (päivän keskihinta, c/kWh ALV 0)") {
             val h = fc.performanceRecent?.history.orEmpty()

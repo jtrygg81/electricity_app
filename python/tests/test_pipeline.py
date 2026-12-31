@@ -1,15 +1,19 @@
 """End-to-end tests on a short synthetic world: no-leakage guarantees, DST handling in the
 published forecast, outliers kept, missing data → reduced reliability."""
 import datetime as dt
+import json
+import tempfile
 import unittest
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from spotforecast.features import POST_PUBLICATION, PRE_AUCTION, build_features
 from spotforecast.models import ALL_GROUPS, make_model
-from spotforecast.publish import make_forecast
+from spotforecast.publish import (load_validation_results, make_forecast,
+                                  recent_performance, reliability_status)
 from spotforecast.synthetic import generate
 
 warnings.filterwarnings("ignore")
@@ -77,6 +81,8 @@ class TestModelsAndForecast(unittest.TestCase):
         w, now = _operational(W, "2025-10-24 15:30")
         fc = make_forecast(w, now, [{"source": "synthetic", "ok": True}], calib_days=60)
         self.assertEqual(fc["last_published_day"], "2025-10-25")
+        self.assertEqual(fc["validation"]["final_model"], "hgb")
+        self.assertEqual(fc["validation"]["interval_method"], "global_normalised")
         d1 = [p for p in fc["points"] if p["lead_day"] == 1]
         self.assertEqual(len(d1), 100)
         for p in fc["points"]:
@@ -98,6 +104,38 @@ class TestModelsAndForecast(unittest.TestCase):
         X = build_features(W, POST_PUBLICATION, 1)
         self.assertEqual(X["y"].max(), W.hourly["price"].max())
         self.assertEqual(X["y"].min(), W.hourly["price"].min())
+
+    def test_horizon_reliability_uses_coverage_and_sample_days(self):
+        self.assertEqual(reliability_status(0.48, 0.9, 30, False), "heikko")
+        self.assertEqual(reliability_status(0.88, 0.9, 30, True), "alentunut")
+        self.assertEqual(reliability_status(0.9, 0.9, 13, False), "ei vielä arvioitavissa")
+
+    def test_recent_performance_ignores_incomplete_local_days(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            points, prices = [], []
+            for day, count in ((dt.date(2025, 3, 1), 96), (dt.date(2025, 3, 2), 90)):
+                idx = pd.date_range(pd.Timestamp(day, tz="Europe/Helsinki"), periods=count,
+                                    freq="15min").tz_convert("UTC")
+                for ts in idx:
+                    points.append({"start": ts.strftime("%Y-%m-%dT%H:%M:%SZ"), "lead_day": 1,
+                                   "p50": 10.0, "lo": 0.0, "hi": 20.0})
+                    prices.append((ts, 10.0))
+            Path(tmp, "forecast_20250303T0000.json").write_text(json.dumps({
+                "issued_at_utc": "2025-03-03T00:00:00Z", "points": points}))
+            price15 = pd.Series([v for _, v in prices], index=pd.DatetimeIndex([t for t, _ in prices]))
+            perf = recent_performance(Path(tmp), price15)
+            self.assertEqual(perf["by_lead"][0]["n"], 96)
+            self.assertEqual(perf["by_lead"][0]["full_days"], 1)
+
+    def test_missing_validation_results_are_optional_but_malformed_results_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(load_validation_results(Path(tmp)))
+            Path(tmp, "validation.json").write_text(
+                json.dumps({"forecasts": [{"x": 1}], "interval_corrections": {"1": 0}}))
+            with self.assertRaises(FileNotFoundError):
+                load_validation_results(Path(tmp))
+            Path(tmp, "summary.json").write_text(json.dumps({"interval_corrections": {"1": 0}}))
+            self.assertEqual(load_validation_results(Path(tmp))["interval_corrections"]["1"], 0)
 
 
 if __name__ == "__main__":

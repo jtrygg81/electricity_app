@@ -10,6 +10,7 @@ import pandas as pd
 from spotforecast import calendar_fi as C
 from spotforecast.intervals import conformal
 from spotforecast.metrics import point_metrics
+from spotforecast.validation import _interval_correction, live_periods
 from spotforecast.sources import prices
 from spotforecast.sources.entsoe import parse_timeseries_xml, parse_unavailability_zip, unavailable_mw_at_issue
 from spotforecast.sources.http import HttpClient, SourceError, redact
@@ -203,6 +204,22 @@ class TestMetricsIntervals(unittest.TestCase):
         t = c.dropna(subset=["lo"])
         cov = ((t.y >= t.lo) & (t.y <= t.hi)).mean()
         self.assertAlmostEqual(cov, 0.9, delta=0.02)
+
+    def test_interval_correction_uses_nonnegative_out_of_sample_excess(self):
+        rows = pd.DataFrame({"y": [0.0, 0.0, 5.0], "lo": [-1.0] * 3, "hi": [1.0] * 3})
+        self.assertEqual(_interval_correction(rows, 0.9), 4.0)
+        self.assertEqual(_interval_correction(rows.iloc[:0], 0.9), 0.0)
+
+    def test_live_periods_require_history_and_leave_a_test_window(self):
+        from types import SimpleNamespace
+
+        idx = pd.date_range("2025-01-01", periods=24 * 730, freq="h", tz="UTC")
+        world = SimpleNamespace(hourly=pd.DataFrame({"price": 1.0}, index=idx))
+        periods = live_periods(world, dt.date(2027, 1, 1))
+        self.assertEqual(periods.sel_start, dt.date(2025, 7, 1))
+        self.assertGreaterEqual((periods.test_end - periods.test_start).days, 60)
+        with self.assertRaisesRegex(RuntimeError, "at least 60"):
+            live_periods(world, dt.date(2026, 1, 1))
 
 
 class TestEV(unittest.TestCase):

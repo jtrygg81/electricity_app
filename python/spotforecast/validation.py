@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 
 from .backtest import walk_forward
+from .calendar_fi import finnish_holidays
 from .features import FEATURE_GROUPS, POST_PUBLICATION, PRE_AUCTION, EXTENDED, IssueConfig, build_features
 from .intervals import conformal
 from .metrics import (cheapest_hours_overlap, daily_block_bootstrap_diff, interval_metrics, point_metrics,
@@ -62,6 +63,43 @@ def _scale(X):
     return (X["std_7"].fillna(X["std_7"].median()) + 5.0).to_numpy()
 
 
+def live_periods(world, today: D) -> Periods:
+    """Choose a vintage-valid test window based on the first complete price day available."""
+    prices = world.hourly["price"].dropna()
+    if prices.empty:
+        raise RuntimeError("Live validation needs historical price data; none is available.")
+    local_dates = prices.index.tz_convert("Europe/Helsinki").date
+    counts = pd.Series(1, index=local_dates).groupby(level=0).sum()
+    complete_dates = counts[counts >= 23].index
+    if len(complete_dates) == 0:
+        raise RuntimeError("Live validation needs at least one complete historical price day.")
+    selection_start = min(complete_dates) + dt.timedelta(days=180)
+    selection_end = selection_start + dt.timedelta(days=270)
+    test_end = today - dt.timedelta(days=2)
+    if (test_end - selection_end).days < 60:
+        raise RuntimeError(
+            f"Live price history supports only {(test_end - selection_end).days} validation days; "
+            "at least 60 are required after the warm-up and selection windows."
+        )
+    return Periods(selection_start, selection_end, selection_end - dt.timedelta(days=90),
+                   selection_end, test_end)
+
+
+def _interval_correction(g: pd.DataFrame, level: float) -> float:
+    if g.empty:
+        return 0.0
+    excess = np.maximum(0.0, np.maximum(g["lo"].to_numpy() - g["y"].to_numpy(),
+                                        g["y"].to_numpy() - g["hi"].to_numpy()))
+    rank = min(1.0, np.ceil((len(excess) + 1) * level) / len(excess))
+    return max(0.0, float(np.quantile(excess, rank, method="higher")))
+
+
+def _complete_delivery_days(df: pd.DataFrame) -> pd.DataFrame:
+    if df.empty:
+        return df
+    return df[df.groupby(["lead", "delivery_date"])["y"].transform("count") >= 23]
+
+
 def run(world, out: Path, periods: Periods = SYNTH_PERIODS, cfg: IssueConfig = POST_PUBLICATION,
         quick: bool = False, alpha: float = 0.10) -> dict:
     out.mkdir(parents=True, exist_ok=True)
@@ -77,6 +115,11 @@ def run(world, out: Path, periods: Periods = SYNTH_PERIODS, cfg: IssueConfig = P
             for L in cfg.leads:
                 r = walk_forward(feats[L], cfg, L, lambda: make_model(name, ALL_GROUPS, **hp),
                                  periods.sel_start, periods.sel_end, retrain_every=28)
+                if r.empty or not {"y", "pred"}.issubset(r.columns):
+                    raise RuntimeError(
+                        f"No walk-forward selection predictions for {name} lead {L}; "
+                        f"check historical price coverage from {periods.sel_start} to {periods.sel_end}."
+                    )
                 sel_preds[(name, _hp_key(hp), L)] = r
                 m = point_metrics(r.y, r.pred)
                 sel_rows.append({"model": name, "hp": _hp_key(hp), "lead": L, **m})
@@ -148,7 +191,9 @@ def run(world, out: Path, periods: Periods = SYNTH_PERIODS, cfg: IssueConfig = P
 
     final_name = "ensemble" if selected.startswith("ens:") else selected
     summary["final_model"] = final_name
-    in_test = lambda df: df[np.array([d >= periods.test_start for d in df["delivery_date"]])]
+    def in_test(df):
+        test = df[np.array([d >= periods.test_start for d in df["delivery_date"]])]
+        return _complete_delivery_days(test)
     rows = []
     for (name, L), r in preds.items():
         t = in_test(r)
@@ -213,13 +258,127 @@ def run(world, out: Path, periods: Periods = SYNTH_PERIODS, cfg: IssueConfig = P
                         **interval_metrics(lo.y, np.minimum(lo.pred, hi.pred), np.maximum(lo.pred, hi.pred), alpha)})
     ivdf = pd.DataFrame(iv_rows)
     ivdf.to_csv(out / "intervals.csv", index=False)
-    cand_iv = ivdf[(ivdf.group == "all") & ivdf.method.isin(variants)].groupby("method")
-    # choose by interval score among methods whose coverage is within 3 %-points of nominal
+    holdout_start = max(periods.test_start, periods.test_end - dt.timedelta(days=30))
+    calibration_rows = []
+    for vname, c in iv_res.items():
+        old = c[(np.asarray(c["delivery_date"]) < holdout_start) &
+                c[["y", "lo", "hi"]].notna().all(axis=1)]
+        old = _complete_delivery_days(old)
+        for L in cfg.leads:
+            g = old[old.lead == L]
+            calibration_rows.append({"method": vname, "lead": L,
+                                     **interval_metrics(g.y, g.lo, g.hi, alpha)})
+    cand_iv = pd.DataFrame(calibration_rows).groupby("method")
+    # Choose the interval method on the older validation window, keeping the latest 30 days untouched.
     stat = cand_iv.agg(cov=("coverage", "mean"), score=("interval_score", "mean"))
     ok = stat[(stat["cov"] - (1 - alpha)).abs() <= 0.03]
     chosen_iv = (ok if len(ok) else stat)["score"].idxmin()
     summary["interval_method"] = chosen_iv
     civ = in_test(iv_res[chosen_iv])
+    corrections = {}
+    calibration_eval = []
+    full_days_by_horizon = []
+    mae_by_day_type = {}
+    records = []
+    for L in cfg.leads:
+        lead_rows = civ[(civ.lead == L) & civ[["y", "pred", "lo", "hi"]].notna().all(axis=1)]
+        older = lead_rows[np.asarray(lead_rows["delivery_date"]) < holdout_start]
+        holdout = lead_rows[np.asarray(lead_rows["delivery_date"]) >= holdout_start]
+        calibration_dates = sorted(set(older["delivery_date"]))
+        test_dates = sorted(set(holdout["delivery_date"]))
+        all_dates = sorted(set(calibration_dates) | set(test_dates))
+        if len(all_dates) < 60:
+            raise RuntimeError(
+                f"Validation has only {len(all_dates)} complete delivery days for horizon {L}; "
+                "at least 60 are required."
+            )
+        if set(calibration_dates) & set(test_dates):
+            raise RuntimeError(f"Calibration and test delivery days overlap for horizon {L}.")
+        full_days_by_horizon.append({
+            "horizon": int(L),
+            "start_date": str(all_dates[0]),
+            "end_date": str(all_dates[-1]),
+            "full_days": len(all_dates),
+            "calibration_start": str(calibration_dates[0]) if calibration_dates else None,
+            "calibration_end": str(calibration_dates[-1]) if calibration_dates else None,
+            "calibration_days": len(calibration_dates),
+            "test_start": str(test_dates[0]) if test_dates else None,
+            "test_end": str(test_dates[-1]) if test_dates else None,
+            "test_days": len(test_dates),
+        })
+        correction = _interval_correction(older, 1 - alpha)
+        corrections[str(L)] = correction
+        if not holdout.empty:
+            lo = np.minimum(holdout["lo"].to_numpy() - correction, holdout["pred"].to_numpy())
+            hi = np.maximum(holdout["hi"].to_numpy() + correction, holdout["pred"].to_numpy())
+            calibration_eval.append({
+                "lead_day": int(L),
+                "correction": correction,
+                "n": int(len(holdout)),
+                "full_days": len(test_dates),
+                "start_date": str(test_dates[0]),
+                "end_date": str(test_dates[-1]),
+                "coverage": float(((holdout["y"].to_numpy() >= lo) &
+                                   (holdout["y"].to_numpy() <= hi)).mean()),
+            })
+        naive = preds[("naive_prev_week", L)]["pred"].rename("naive")
+        lead_rows = lead_rows.join(naive, how="left")
+        for ts, row in lead_rows.iterrows():
+            issue_day = row["issue_day"]
+            issued = pd.Timestamp(dt.datetime.combine(
+                issue_day, dt.time(cfg.issue_hour, cfg.issue_minute)), tz="Europe/Helsinki").tz_convert("UTC")
+            delivery_day = row["delivery_date"]
+            holidays = finnish_holidays(delivery_day.year)
+            day_type = "holiday" if delivery_day in holidays else (
+                "weekday" if delivery_day.weekday() < 5 else "weekend")
+            key = (int(L), day_type)
+            metrics = mae_by_day_type.setdefault(key, {"model": [], "naive": [], "dates": set()})
+            metrics["model"].append(abs(float(row["pred"]) - float(row["y"])))
+            metrics["dates"].add(delivery_day)
+            if not pd.isna(row["naive"]):
+                metrics["naive"].append(abs(float(row["naive"]) - float(row["y"])))
+            lo, hi = float(row["lo"]), float(row["hi"])
+            if row["delivery_date"] >= holdout_start:
+                lo = min(lo - correction, float(row["pred"]))
+                hi = max(hi + correction, float(row["pred"]))
+            records.append({
+                "issued_at": issued.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "ts_utc": ts.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "horizon": int(L),
+                "y": float(row["y"]),
+                "pred": float(row["pred"]),
+                "lo": lo,
+                "hi": hi,
+                "naive": None if pd.isna(row["naive"]) else float(row["naive"]),
+                "day_type": day_type,
+            })
+    mae_rows = [{
+        "horizon": lead,
+        "day_type": day_type,
+        "full_days": len(metrics["dates"]),
+        "n": len(metrics["model"]),
+        "model_mae": float(np.mean(metrics["model"])),
+        "naive_n": len(metrics["naive"]),
+        "naive_mae": float(np.mean(metrics["naive"])) if metrics["naive"] else None,
+    } for (lead, day_type), metrics in sorted(mae_by_day_type.items())]
+    summary["interval_corrections"] = corrections
+    summary["interval_calibration"] = {
+        "level": 1 - alpha,
+        "holdout_start": str(holdout_start),
+        "holdout": calibration_eval,
+    }
+    (out / "validation.json").write_text(json.dumps({
+        "level": 1 - alpha,
+        "period_start": str(periods.test_start),
+        "period_end": str(periods.test_end),
+        "full_days_by_horizon": full_days_by_horizon,
+        "holdout_start": str(holdout_start),
+        "interval_corrections": corrections,
+        "evaluation": calibration_eval,
+        "mae_by_day_type": mae_rows,
+        "vintage_weather": True,
+        "forecasts": records,
+    }, indent=2, allow_nan=False))
     w = (civ.hi - civ.lo)
     summary["confidence_thresholds"] = {int(L): [float(np.nanquantile(w[civ.lead == L], 1 / 3)),
                                                  float(np.nanquantile(w[civ.lead == L], 2 / 3))] for L in cfg.leads}
