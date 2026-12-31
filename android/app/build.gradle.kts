@@ -13,8 +13,8 @@ android {
         applicationId = "fi.spotforecast.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0.1"
+        versionCode = 3
+        versionName = "2.0.2"
         // Default forecast feed; the user can change it in Asetukset.  No secrets in the app.
         buildConfigField("String", "DEFAULT_FORECAST_URL", "\"\"")
     }

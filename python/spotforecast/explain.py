@@ -29,9 +29,22 @@ def _detail(g: str, Xd: pd.DataFrame, ref: pd.DataFrame) -> str:
         if g == "wind":
             return f"tuulen nopeus 100 m: {Xd['wind100_w'].mean():.1f} m/s (tavanomainen {ref['wind100_w'].median():.1f} m/s)"
         if g == "temperature":
-            return f"keskilämpötila {Xd['temp_w'].mean():.1f} °C (tavanomainen {ref['temp_w'].median():.1f} °C)"
+            if "delivery_date" in Xd and "delivery_date" in ref:
+                month = int(np.asarray(Xd["delivery_date"])[0].month)
+                season_months = {12: (11, 12, 1), 1: (11, 12, 1), 2: (11, 12, 1),
+                                 3: (2, 3, 4), 4: (2, 3, 4), 5: (2, 3, 4),
+                                 6: (5, 6, 7), 7: (5, 6, 7), 8: (5, 6, 7),
+                                 9: (8, 9, 10), 10: (8, 9, 10), 11: (8, 9, 10)}
+                months = season_months[month]
+                seasonal = ref[ref["delivery_date"].apply(lambda d: d.month in months)]
+            else:
+                seasonal = ref
+            typical = seasonal["temp_w"].median() if len(seasonal) else ref["temp_w"].median()
+            return f"keskilämpötila {Xd['temp_w'].mean():.1f} °C (tavanomainen samaan vuodenaikaan {typical:.1f} °C)"
         if g == "nuclear":
-            return f"ilmoitettu ydinvoimavajaus {Xd['nuc_unavail'].max():.0f} MW"
+            current = Xd['nuc_unavail'].median()
+            typical = ref['nuc_unavail'].median() if 'nuc_unavail' in ref else 0.0
+            return f"ydinvoiman vajaus {current:.0f} MW (tavanomainen {typical:.0f} MW)"
         if g == "transmission":
             return f"tuontikapasiteetti {Xd['imp_cap'].mean():.0f} MW (ilmoitettu vajaus {Xd['imp_reduction'].max():.0f} MW)"
         if g == "holidays":
@@ -68,3 +81,18 @@ def explain(model, Xtrain: pd.DataFrame, Xday: pd.DataFrame, groups: list[str], 
     out = [o for o in out if abs(o["effect_eur_mwh"]) >= 0.5]   # suppress negligible effects
     out.sort(key=lambda d: -abs(d["effect_eur_mwh"]))
     return out[:top]
+
+
+def remove_unstable_nuclear(explanations: list[dict]) -> list[dict]:
+    nuclear = []
+    for item in explanations:
+        for factor in item.get("factors", []):
+            if factor["key"] == "nuclear":
+                nuclear.append(float(factor["effect_eur_mwh"]))
+    if nuclear:
+        unstable = len(nuclear) < 2 or (min(nuclear) * max(nuclear) < 0) or (
+            max(nuclear) - min(nuclear) > 0.5)
+        if unstable:
+            for item in explanations:
+                item["factors"] = [f for f in item.get("factors", []) if f["key"] != "nuclear"]
+    return explanations

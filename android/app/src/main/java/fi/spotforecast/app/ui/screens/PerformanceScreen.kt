@@ -43,7 +43,9 @@ fun PerformanceScreen(d: UiData) {
             fc.validation?.intervalCalibration?.let { calibration ->
                 Text("Kalibroidun ennustevälin testijakso (tavoite ${Fmt.num(calibration.level * 100, 0)} %, alkaen ${calibration.holdoutStart}):")
                 calibration.holdout.forEach {
-                    Text("D+${it.leadDay}: kattavuus ${Fmt.num(it.coverage * 100, 0)} %, korjaus ${Fmt.num(it.correction)} EUR/MWh (n=${it.n}, päiviä ${it.fullDays})")
+                    val dates = if (it.startDate != null && it.endDate != null)
+                        " (${it.startDate}–${it.endDate})" else ""
+                    Text("D+${it.leadDay}: testijakson kattavuus ${Fmt.num(it.coverage * 100, 0)} %$dates, korjaus ${Fmt.num(it.correction / 10)} c/kWh (n=${it.n}, päiviä ${it.fullDays})")
                 }
             }
         }

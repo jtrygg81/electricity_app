@@ -10,12 +10,14 @@ import pandas as pd
 from spotforecast import calendar_fi as C
 from spotforecast.intervals import conformal
 from spotforecast.metrics import point_metrics
-from spotforecast.validation import _interval_correction, live_periods
+from spotforecast.validation import (_interval_correction, corrected_interval_coverage,
+                                    eur_mwh_to_ct_kwh, live_periods)
 from spotforecast.sources import prices
 from spotforecast.sources.entsoe import parse_timeseries_xml, parse_unavailability_zip, unavailable_mw_at_issue
 from spotforecast.sources.http import HttpClient, SourceError, redact
 from spotforecast.timeutils import clean_series, day_grid, delivery_day_bounds, to_utc
 from spotforecast.ev import PriceSeries, plan_charging
+from spotforecast.explain import remove_unstable_nuclear, _detail
 
 warnings.filterwarnings("ignore")
 
@@ -210,6 +212,17 @@ class TestMetricsIntervals(unittest.TestCase):
         self.assertEqual(_interval_correction(rows, 0.9), 4.0)
         self.assertEqual(_interval_correction(rows.iloc[:0], 0.9), 0.0)
 
+    def test_corrected_interval_coverage_and_unit_conversion(self):
+        rows = pd.DataFrame({
+            "y": [1.0, 2.0, 20.0],
+            "pred": [1.0, 2.0, 20.0],
+            "lo": [-1.0, 1.0, 18.0],
+            "hi": [3.0, 3.0, 22.0],
+        })
+        self.assertAlmostEqual(corrected_interval_coverage(rows, 1.0), 1.0)
+        self.assertAlmostEqual(eur_mwh_to_ct_kwh(1.3488988695404345), 0.13488988695404345)
+        self.assertAlmostEqual(rows["lo"].iloc[0] - 1.3488988695404345, -2.3488988695404345)
+
     def test_live_periods_require_history_and_leave_a_test_window(self):
         from types import SimpleNamespace
 
@@ -230,6 +243,22 @@ class TestMetricsIntervals(unittest.TestCase):
         today = dt.date(2025, 1, 1) + dt.timedelta(days=455)
         periods = live_periods(world, today)
         self.assertGreaterEqual((periods.test_end - periods.test_start).days, 60)
+
+    def test_unstable_nuclear_and_seasonal_temperature_explanation(self):
+        unstable = [
+            {"factors": [{"key": "nuclear", "effect_eur_mwh": -0.12}]},
+            {"factors": [{"key": "nuclear", "effect_eur_mwh": 0.30}]},
+        ]
+        remove_unstable_nuclear(unstable)
+        self.assertTrue(all(not any(f["key"] == "nuclear" for f in x["factors"]) for x in unstable))
+
+        ref = pd.DataFrame({
+            "delivery_date": [dt.date(2025, 1, 15)] * 3 + [dt.date(2025, 7, 15)] * 3,
+            "temp_w": [0.0, 1.0, -1.0, 20.0, 21.0, 19.0],
+        })
+        xd = pd.DataFrame({"delivery_date": [dt.date(2025, 1, 20)], "temp_w": [2.0]})
+        detail = _detail("temperature", xd, ref)
+        self.assertIn("tavanomainen samaan vuodenaikaan 0.0 °C", detail)
 
 
 class TestEV(unittest.TestCase):

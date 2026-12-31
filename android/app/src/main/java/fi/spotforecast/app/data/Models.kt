@@ -91,6 +91,8 @@ data class CalibrationLeadDto(
     val correction: Double,
     val n: Int,
     @SerialName("full_days") val fullDays: Int,
+    @SerialName("start_date") val startDate: String? = null,
+    @SerialName("end_date") val endDate: String? = null,
     val coverage: Double,
 )
 

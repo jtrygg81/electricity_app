@@ -12,7 +12,7 @@ import pandas as pd
 
 from . import MODEL_VERSION
 from .backtest import walk_forward
-from .explain import explain
+from .explain import explain, remove_unstable_nuclear
 from .features import IssueConfig, available_groups, build_features
 from .models import make_model
 from .quarter import expand, learn_shape
@@ -132,6 +132,7 @@ def make_forecast(world, now: pd.Timestamp, status: list[dict], model_name: str 
     }
     if "interval_calibration" in summary:
         validation["interval_calibration"] = summary["interval_calibration"]
+    expl = remove_unstable_nuclear(expl)
     return {
         "schema_version": SCHEMA_VERSION,
         "model_version": MODEL_VERSION,

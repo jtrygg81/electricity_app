@@ -94,6 +94,17 @@ def _interval_correction(g: pd.DataFrame, level: float) -> float:
     return max(0.0, float(np.quantile(excess, rank, method="higher")))
 
 
+def eur_mwh_to_ct_kwh(value: float) -> float:
+    return float(value) / 10.0
+
+
+def corrected_interval_coverage(df: pd.DataFrame, correction: float) -> float:
+    lo = np.minimum(df["lo"].to_numpy() - correction, df["pred"].to_numpy())
+    hi = np.maximum(df["hi"].to_numpy() + correction, df["pred"].to_numpy())
+    y = df["y"].to_numpy()
+    return float(((y >= lo) & (y <= hi)).mean())
+
+
 def _complete_delivery_days(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
         return df
@@ -309,8 +320,6 @@ def run(world, out: Path, periods: Periods = SYNTH_PERIODS, cfg: IssueConfig = P
         correction = _interval_correction(older, 1 - alpha)
         corrections[str(L)] = correction
         if not holdout.empty:
-            lo = np.minimum(holdout["lo"].to_numpy() - correction, holdout["pred"].to_numpy())
-            hi = np.maximum(holdout["hi"].to_numpy() + correction, holdout["pred"].to_numpy())
             calibration_eval.append({
                 "lead_day": int(L),
                 "correction": correction,
@@ -318,8 +327,7 @@ def run(world, out: Path, periods: Periods = SYNTH_PERIODS, cfg: IssueConfig = P
                 "full_days": len(test_dates),
                 "start_date": str(test_dates[0]),
                 "end_date": str(test_dates[-1]),
-                "coverage": float(((holdout["y"].to_numpy() >= lo) &
-                                   (holdout["y"].to_numpy() <= hi)).mean()),
+                "coverage": corrected_interval_coverage(holdout, correction),
             })
         naive = preds[("naive_prev_week", L)]["pred"].rename("naive")
         lead_rows = lead_rows.join(naive, how="left")

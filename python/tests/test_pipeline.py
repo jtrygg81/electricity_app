@@ -109,6 +109,7 @@ class TestModelsAndForecast(unittest.TestCase):
         self.assertEqual(reliability_status(0.48, 0.9, 30, False), "heikko")
         self.assertEqual(reliability_status(0.88, 0.9, 30, True), "alentunut")
         self.assertEqual(reliability_status(0.9, 0.9, 13, False), "ei vielä arvioitavissa")
+        self.assertEqual(reliability_status(0.56, 0.9, 6, False), "ei vielä arvioitavissa")
 
     def test_recent_performance_ignores_incomplete_local_days(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -7,5 +7,5 @@ The package replaces the original single-file Tkinter application.  Design rules
   Europe/Helsinki is used only for calendar features and presentation.
 * Missing data is never fabricated: gaps stay NaN and are reported.
 """
-__version__ = "2.0.1"
+__version__ = "2.0.2"
 MODEL_VERSION = f"spotforecast-{__version__}"
