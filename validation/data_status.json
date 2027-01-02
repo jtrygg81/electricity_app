@@ -1,0 +1,68 @@
+[
+ {
+  "source": "elering",
+  "ok": true
+ },
+ {
+  "source": "price_quality",
+  "ok": true,
+  "name": "price_fi",
+  "n_in": 59292,
+  "n_dup": 0,
+  "n_missing": 45960,
+  "n_out": 105252
+ },
+ {
+  "source": "elering_ee",
+  "ok": true
+ },
+ {
+  "source": "entsoe_SE1",
+  "ok": true
+ },
+ {
+  "source": "entsoe_SE3",
+  "ok": true
+ },
+ {
+  "source": "open_meteo",
+  "ok": true
+ },
+ {
+  "source": "fingrid_wind_production",
+  "ok": true
+ },
+ {
+  "source": "fingrid_consumption",
+  "ok": true
+ },
+ {
+  "source": "fingrid_wind_capacity",
+  "ok": true
+ },
+ {
+  "source": "fingrid_consumption_fc_daily",
+  "ok": true
+ },
+ {
+  "source": "fingrid_wind_fc_daily",
+  "ok": true
+ },
+ {
+  "source": "fingrid_solar_fc",
+  "ok": true
+ },
+ {
+  "source": "entsoe_unavailability",
+  "ok": true
+ },
+ {
+  "source": "entsoe_capacity",
+  "ok": true,
+  "note": "A61 is a D-1 publication; earlier vintages not reconstructed"
+ },
+ {
+  "source": "nve_reservoir",
+  "ok": true
+ }
+]
